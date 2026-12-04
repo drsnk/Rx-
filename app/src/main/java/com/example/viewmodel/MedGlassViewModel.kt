@@ -1,9 +1,11 @@
 package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
 import com.example.model.DrugItem
+import com.example.model.GitHubCompilerState
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.model.ObsidianThemeConfig
@@ -11,10 +13,12 @@ import com.example.model.PatientRecord
 import com.example.model.PrescriptionFormState
 import com.example.model.SymptomDiagnosisEntry
 import com.example.model.TemperatureUnit
+import com.example.network.GitHubCompilerClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 data class MedGlassUiState(
@@ -30,6 +34,7 @@ data class MedGlassUiState(
     val showGridLinesOnPad: Boolean = false,
     val prescriptionForm: PrescriptionFormState = PrescriptionFormState(),
     val clinicProfile: ClinicProfile = ClinicProfile(),
+    val gitHubCompiler: GitHubCompilerState = GitHubCompilerState(),
     val recordsSearchVisible: Boolean = false,
     val recordsSearchQuery: String = "",
     val drugsSearchVisible: Boolean = false,
@@ -500,6 +505,115 @@ class MedGlassViewModel : ViewModel() {
 
     fun updateClinicProfile(transform: (ClinicProfile) -> ClinicProfile) {
         _uiState.update { it.copy(clinicProfile = transform(it.clinicProfile)) }
+    }
+
+    fun updateGitHubCompiler(transform: (GitHubCompilerState) -> GitHubCompilerState) {
+        _uiState.update { it.copy(gitHubCompiler = transform(it.gitHubCompiler)) }
+    }
+
+    fun notifyWorkflowYamlCopied() {
+        _uiState.update {
+            it.copy(
+                statusBannerMessage = "Copied .github/workflows/android-build.yml to clipboard"
+            )
+        }
+    }
+
+    fun fetchGitHubCompilerRuns() {
+        val current = _uiState.value.gitHubCompiler
+        _uiState.update {
+            it.copy(
+                gitHubCompiler = it.gitHubCompiler.copy(
+                    isLoading = true,
+                    isError = false,
+                    lastResultMessage = "Checking GitHub Actions workflow runs..."
+                )
+            )
+        }
+        viewModelScope.launch {
+            val result = GitHubCompilerClient.fetchWorkflowRuns(
+                ownerRepo = current.repositorySlug,
+                token = current.personalAccessToken
+            )
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { runs ->
+                        val msg = if (runs.isEmpty()) {
+                            "Connected to ${current.repositorySlug.trim()} • No workflow runs found yet"
+                        } else {
+                            "Fetched ${runs.size} GitHub Actions build run(s)"
+                        }
+                        state.copy(
+                            gitHubCompiler = state.gitHubCompiler.copy(
+                                isLoading = false,
+                                isError = false,
+                                lastResultMessage = msg,
+                                recentRuns = runs
+                            ),
+                            statusBannerMessage = msg
+                        )
+                    },
+                    onFailure = { err ->
+                        val errMsg = err.message ?: "Failed to query GitHub Actions API"
+                        state.copy(
+                            gitHubCompiler = state.gitHubCompiler.copy(
+                                isLoading = false,
+                                isError = true,
+                                lastResultMessage = errMsg
+                            ),
+                            statusBannerMessage = errMsg
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    fun triggerGitHubApkCompiler() {
+        val current = _uiState.value.gitHubCompiler
+        _uiState.update {
+            it.copy(
+                gitHubCompiler = it.gitHubCompiler.copy(
+                    isLoading = true,
+                    isError = false,
+                    lastResultMessage = "Dispatching remote Android APK compile on GitHub Actions..."
+                )
+            )
+        }
+        viewModelScope.launch {
+            val result = GitHubCompilerClient.triggerApkCompileWorkflow(
+                ownerRepo = current.repositorySlug,
+                branch = current.branchName,
+                workflowFileName = current.workflowFileName,
+                buildVariant = current.buildVariant,
+                token = current.personalAccessToken
+            )
+            _uiState.update { state ->
+                result.fold(
+                    onSuccess = { msg ->
+                        state.copy(
+                            gitHubCompiler = state.gitHubCompiler.copy(
+                                isLoading = false,
+                                isError = false,
+                                lastResultMessage = msg
+                            ),
+                            statusBannerMessage = msg
+                        )
+                    },
+                    onFailure = { err ->
+                        val errMsg = err.message ?: "Failed to dispatch GitHub Actions compile"
+                        state.copy(
+                            gitHubCompiler = state.gitHubCompiler.copy(
+                                isLoading = false,
+                                isError = true,
+                                lastResultMessage = errMsg
+                            ),
+                            statusBannerMessage = errMsg
+                        )
+                    }
+                )
+            }
+        }
     }
 
     fun dismissStatusBanner() {

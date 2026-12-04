@@ -20,15 +20,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwipeVertical
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -44,18 +49,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSection
 import com.example.model.ClinicProfile
+import com.example.model.GitHubCompilerState
 import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.model.ObsidianAccentPreset
 import com.example.model.ObsidianThemeConfig
 import com.example.model.TemperatureUnit
+import com.example.network.GitHubCompilerClient
 import com.example.ui.components.ObsidianBlockContainer
 import com.example.ui.components.rememberResponsiveMenuPadding
 import com.example.ui.components.tabIcon
@@ -74,6 +84,7 @@ fun SettingsScreen(
     showMenuBarText: Boolean,
     showGridLinesOnPad: Boolean,
     clinicProfile: ClinicProfile,
+    gitHubCompiler: GitHubCompilerState,
     onSetDarkMode: (Boolean) -> Unit,
     onSetTemperatureUnit: (TemperatureUnit) -> Unit,
     onUpdateObsidianTheme: ((ObsidianThemeConfig) -> ObsidianThemeConfig) -> Unit,
@@ -82,10 +93,15 @@ fun SettingsScreen(
     onToggleMenuBarText: (Boolean) -> Unit,
     onToggleGridLinesOnPad: (Boolean) -> Unit,
     onUpdateClinicProfile: ((ClinicProfile) -> ClinicProfile) -> Unit,
+    onUpdateGitHubCompiler: ((GitHubCompilerState) -> GitHubCompilerState) -> Unit,
+    onFetchGitHubRuns: () -> Unit,
+    onTriggerGitHubCompile: () -> Unit,
+    onWorkflowYamlCopied: () -> Unit,
     onJumpToSection: (AppSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
+    val clipboardManager = LocalClipboardManager.current
     val scrollState = rememberScrollState()
     val (startPad, endPad) = rememberResponsiveMenuPadding(menuPosition.dockSide)
 
@@ -578,7 +594,7 @@ fun SettingsScreen(
                             color = obsidian.inkPrimary
                         )
                         Text(
-                            text = "Configure tab icons vs. vertical text and dock position",
+                            text = "Swipe up/down to switch tabs • Hold & drag to move menu bar",
                             fontFamily = PlusJakartaSansFamily,
                             fontSize = 11.sp,
                             color = obsidian.inkSecondary
@@ -788,7 +804,333 @@ fun SettingsScreen(
             }
         }
 
-        // CARD 5: QUICK SECTION JUMP PILLS (WITH TAB ICONS)
+        // CARD 5: GITHUB APP APK COMPILER (CI/CD WORKFLOW & REMOTE DISPATCH)
+        ObsidianBlockContainer(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            elevated = false
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(obsidian.accentSoftBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Build,
+                                contentDescription = null,
+                                tint = obsidian.accentColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "GitHub App APK Compiler",
+                                fontFamily = SpaceGroteskFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = obsidian.inkPrimary
+                            )
+                            Text(
+                                text = "Bundled ${GitHubCompilerClient.WORKFLOW_PATH} + Remote CI Trigger",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = obsidian.inkSecondary
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(GitHubCompilerClient.WORKFLOW_YAML_CONTENT))
+                            onWorkflowYamlCopied()
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, obsidian.borderColor),
+                        modifier = Modifier.testTag("copy_github_workflow_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = "Copy Workflow YAML",
+                            tint = obsidian.accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Copy YAML",
+                            fontSize = 11.sp,
+                            color = obsidian.inkPrimary
+                        )
+                    }
+                }
+
+                // Toggle Workflow YAML Preview
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Preview Bundled GitHub Actions Compiler YAML",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = obsidian.inkPrimary
+                        )
+                        Text(
+                            text = "Compiles APK automatically with JDK 21, Android SDK 36 & Gradle 9.3.1",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontSize = 11.sp,
+                            color = obsidian.inkSecondary
+                        )
+                    }
+                    Switch(
+                        checked = gitHubCompiler.showWorkflowYamlPreview,
+                        onCheckedChange = { show ->
+                            onUpdateGitHubCompiler { it.copy(showWorkflowYamlPreview = show) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = obsidian.onAccentColor,
+                            checkedTrackColor = obsidian.accentColor
+                        ),
+                        modifier = Modifier.testTag("toggle_github_yaml_preview")
+                    )
+                }
+
+                if (gitHubCompiler.showWorkflowYamlPreview) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = obsidian.pageBackground,
+                        border = BorderStroke(1.dp, obsidian.borderColor),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = GitHubCompilerClient.WORKFLOW_YAML_CONTENT,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            color = obsidian.inkPrimary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = obsidian.borderColor)
+
+                // Repository & Branch Inputs
+                OutlinedTextField(
+                    value = gitHubCompiler.repositorySlug,
+                    onValueChange = { v -> onUpdateGitHubCompiler { it.copy(repositorySlug = v) } },
+                    label = { Text("GitHub Repository (owner/repo)") },
+                    placeholder = { Text("e.g. drsnk98/medglass-rx") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("github_repo_slug_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = gitHubCompiler.branchName,
+                        onValueChange = { v -> onUpdateGitHubCompiler { it.copy(branchName = v) } },
+                        label = { Text("Branch") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("github_branch_input")
+                    )
+
+                    OutlinedTextField(
+                        value = gitHubCompiler.workflowFileName,
+                        onValueChange = { v -> onUpdateGitHubCompiler { it.copy(workflowFileName = v) } },
+                        label = { Text("Workflow File") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .testTag("github_workflow_file_input")
+                    )
+                }
+
+                // Build Variant Selector (debug vs release)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf("debug" to "Debug APK", "release" to "Release APK").forEach { (variant, title) ->
+                        val selected = gitHubCompiler.buildVariant == variant
+                        Surface(
+                            onClick = { onUpdateGitHubCompiler { it.copy(buildVariant = variant) } },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (selected) obsidian.accentColor else obsidian.elevatedSurface,
+                            border = BorderStroke(1.dp, if (selected) obsidian.accentColor else obsidian.borderColor),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("github_variant_$variant")
+                        ) {
+                            Text(
+                                text = title,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (selected) obsidian.onAccentColor else obsidian.inkPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = gitHubCompiler.personalAccessToken,
+                    onValueChange = { v -> onUpdateGitHubCompiler { it.copy(personalAccessToken = v) } },
+                    label = { Text("GitHub Personal Access Token (Required for Dispatch)") },
+                    placeholder = { Text("ghp_... or github_pat_...") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("github_pat_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onFetchGitHubRuns,
+                        enabled = !gitHubCompiler.isLoading,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, obsidian.borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("github_check_runs_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Check Builds",
+                            tint = obsidian.inkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Check Builds",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = obsidian.inkPrimary
+                        )
+                    }
+
+                    Button(
+                        onClick = onTriggerGitHubCompile,
+                        enabled = !gitHubCompiler.isLoading,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = obsidian.accentColor,
+                            contentColor = obsidian.onAccentColor
+                        ),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("github_compile_apk_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Compile APK on GitHub",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Compile APK",
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                // Compiler Status Box
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = obsidian.pageBackground,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (gitHubCompiler.isError) Color(0xFFE57373) else obsidian.borderColor
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = gitHubCompiler.lastResultMessage,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.sp,
+                            color = if (gitHubCompiler.isError) Color(0xFFE57373) else obsidian.inkPrimary
+                        )
+
+                        gitHubCompiler.recentRuns.forEach { run ->
+                            HorizontalDivider(thickness = 0.5.dp, color = obsidian.borderColor)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${run.name} • ${run.headBranch}@${run.headShaShort}",
+                                        fontFamily = PlusJakartaSansFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = obsidian.inkPrimary
+                                    )
+                                    Text(
+                                        text = run.createdAt,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 9.sp,
+                                        color = obsidian.inkSecondary
+                                    )
+                                }
+                                Text(
+                                    text = (run.conclusion.ifBlank { run.status }).uppercase(),
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = obsidian.accentColor
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // CARD 6: QUICK SECTION JUMP PILLS (WITH TAB ICONS)
         ObsidianBlockContainer(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),

@@ -187,6 +187,7 @@ fun MedGlassApp(
                         showMenuBarText = uiState.showMenuBarText,
                         showGridLinesOnPad = uiState.showGridLinesOnPad,
                         clinicProfile = uiState.clinicProfile,
+                        gitHubCompiler = uiState.gitHubCompiler,
                         onSetDarkMode = viewModel::setDarkMode,
                         onSetTemperatureUnit = viewModel::setTemperatureUnit,
                         onUpdateObsidianTheme = viewModel::updateObsidianTheme,
@@ -195,6 +196,10 @@ fun MedGlassApp(
                         onToggleMenuBarText = viewModel::setShowMenuBarText,
                         onToggleGridLinesOnPad = viewModel::setShowGridLinesOnPad,
                         onUpdateClinicProfile = viewModel::updateClinicProfile,
+                        onUpdateGitHubCompiler = viewModel::updateGitHubCompiler,
+                        onFetchGitHubRuns = viewModel::fetchGitHubCompilerRuns,
+                        onTriggerGitHubCompile = viewModel::triggerGitHubApkCompiler,
+                        onWorkflowYamlCopied = viewModel::notifyWorkflowYamlCopied,
                         onJumpToSection = viewModel::selectSection
                     )
                 }

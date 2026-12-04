@@ -3,22 +3,19 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Home
@@ -30,15 +27,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -54,6 +57,7 @@ import com.example.model.MenuBarPosition
 import com.example.model.MenuDockSide
 import com.example.ui.theme.LocalObsidianTheme
 import com.example.ui.theme.SpaceGroteskFamily
+import kotlin.math.abs
 
 /**
  * Returns the representative Material icon for each application tab/section.
@@ -113,12 +117,11 @@ fun ObsidianBlockContainer(
  * Pill-Shaped Movable & Swipeable Vertical Menu Bar in Flat Obsidian Workspace Theme.
  *
  * - Full Pill / Capsule shape (`RoundedCornerShape(percent = 50)`)
+ * - No move handle, no indicator dots, no up/down arrows, and zero animations to prevent mistouches
  * - Displays just the icon representing the active tab by default (`showMenuBarText = false`),
  *   or stacked vertical letters when toggled back on in Settings (`showMenuBarText = true`)
- * - Solid matte Obsidian surface with crisp 1dp structural border
- * - No indicator dots, no up/down arrows, and zero animations for instant speed
- * - Swiping UP or DOWN cycles sections seamlessly
- * - Dragging the top grip handle moves the pill menu bar vertically and across Left/Right edges
+ * - Swiping UP or DOWN immediately cycles sections seamlessly
+ * - Holding (long-pressing) and dragging moves the pill menu bar vertically and across Left/Right edges
  */
 @Composable
 fun MovableSwipeableVerticalMenuBar(
@@ -138,10 +141,20 @@ fun MovableSwipeableVerticalMenuBar(
     modifier: Modifier = Modifier
 ) {
     val obsidian = LocalObsidianTheme.current
+    val haptic = LocalHapticFeedback.current
 
-    var moveDragOffsetX by remember { mutableFloatStateOf(0f) }
-    var accumulatedVerticalSwipe by remember { mutableFloatStateOf(0f) }
+    val currentMenuPosition by rememberUpdatedState(menuPosition)
+    val currentWidthPx by rememberUpdatedState(containerWidthPx)
+    val currentHeightPx by rememberUpdatedState(containerHeightPx)
+    val currentOnSwipeUpNext by rememberUpdatedState(onSwipeUpNext)
+    val currentOnSwipeDownPrevious by rememberUpdatedState(onSwipeDownPrevious)
+    val currentOnUpdateMenuPosition by rememberUpdatedState(onUpdateMenuPosition)
+
+    var isHoldMoveActive by remember { mutableStateOf(false) }
+
     val swipeThresholdPx = 42f
+    val moveSlopPx = 16f
+    val holdTimeoutMs = 360L
 
     val pillShape = RoundedCornerShape(percent = 50)
     val isLeftDocked = menuPosition.dockSide == MenuDockSide.LEFT
@@ -189,139 +202,164 @@ fun MovableSwipeableVerticalMenuBar(
             }
         }
 
-        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR
+        // PILL-SHAPED OBSIDIAN VERTICAL MENU BAR (Swipe to cycle tabs, Hold & Drag to move)
         val menuCd = stringResource(R.string.cd_vertical_menu)
         Box(
             modifier = Modifier
                 .width(46.dp)
                 .clip(pillShape)
-                .background(obsidian.pillMenuSurface)
+                .background(if (isHoldMoveActive) obsidian.accentSoftBg else obsidian.pillMenuSurface)
                 .border(
-                    width = 1.25.dp,
-                    color = obsidian.accentColor.copy(alpha = 0.65f),
+                    width = if (isHoldMoveActive) 2.dp else 1.25.dp,
+                    color = if (isHoldMoveActive) obsidian.accentColor else obsidian.accentColor.copy(alpha = 0.65f),
                     shape = pillShape
                 )
                 .semantics { contentDescription = menuCd }
                 .testTag("vertical_swipe_menu_bar")
-                .pointerInput(currentSection, showMenuBarText) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            accumulatedVerticalSwipe = 0f
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            accumulatedVerticalSwipe += dragAmount
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        var totalDisplacement = Offset.Zero
+                        var decidedSwipeMode = false
+                        var pointerReleasedEarly = false
+
+                        // Wait up to holdTimeoutMs to see if the user holds still or starts swiping immediately
+                        val earlyAction = withTimeoutOrNull(holdTimeoutMs) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed || change.changedToUpIgnoreConsumed()) {
+                                    pointerReleasedEarly = true
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalDisplacement += delta
+                                if (abs(totalDisplacement.y) > moveSlopPx || abs(totalDisplacement.x) > moveSlopPx) {
+                                    decidedSwipeMode = true
+                                    change.consume()
+                                    break
+                                }
+                            }
+                            Unit
+                        }
+
+                        if (pointerReleasedEarly) {
+                            isHoldMoveActive = false
+                            return@awaitEachGesture
+                        }
+
+                        if (earlyAction != null && decidedSwipeMode) {
+                            // Immediate Vertical Swipe Mode -> Cycle through sections seamlessly
+                            var accumulatedVerticalSwipe = totalDisplacement.y
                             if (accumulatedVerticalSwipe <= -swipeThresholdPx) {
                                 accumulatedVerticalSwipe = 0f
-                                onSwipeUpNext()
+                                currentOnSwipeUpNext()
                             } else if (accumulatedVerticalSwipe >= swipeThresholdPx) {
                                 accumulatedVerticalSwipe = 0f
-                                onSwipeDownPrevious()
+                                currentOnSwipeDownPrevious()
                             }
-                        },
-                        onDragEnd = {
-                            accumulatedVerticalSwipe = 0f
-                        },
-                        onDragCancel = {
-                            accumulatedVerticalSwipe = 0f
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed || change.changedToUpIgnoreConsumed()) {
+                                    break
+                                }
+                                val dy = change.positionChange().y
+                                change.consume()
+                                accumulatedVerticalSwipe += dy
+                                if (accumulatedVerticalSwipe <= -swipeThresholdPx) {
+                                    accumulatedVerticalSwipe = 0f
+                                    currentOnSwipeUpNext()
+                                } else if (accumulatedVerticalSwipe >= swipeThresholdPx) {
+                                    accumulatedVerticalSwipe = 0f
+                                    currentOnSwipeDownPrevious()
+                                }
+                            }
+                        } else {
+                            // Hold & Drag Mode -> Unlock menu bar movement
+                            isHoldMoveActive = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            var moveDragOffsetX = 0f
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+                                    if (change == null || !change.pressed || change.changedToUpIgnoreConsumed()) {
+                                        break
+                                    }
+                                    val dragAmount = change.positionChange()
+                                    change.consume()
+
+                                    moveDragOffsetX += dragAmount.x
+                                    val heightSpan = (currentHeightPx * 0.42f).coerceAtLeast(200f)
+                                    val activePos = currentMenuPosition
+                                    val newBias = (activePos.verticalBias + (dragAmount.y / heightSpan))
+                                        .coerceIn(-0.82f, 0.82f)
+
+                                    val flipThreshold = (currentWidthPx * 0.25f).coerceAtLeast(100f)
+                                    val newSide = when {
+                                        activePos.dockSide == MenuDockSide.RIGHT && moveDragOffsetX < -flipThreshold -> {
+                                            moveDragOffsetX = 0f
+                                            MenuDockSide.LEFT
+                                        }
+                                        activePos.dockSide == MenuDockSide.LEFT && moveDragOffsetX > flipThreshold -> {
+                                            moveDragOffsetX = 0f
+                                            MenuDockSide.RIGHT
+                                        }
+                                        else -> activePos.dockSide
+                                    }
+                                    currentOnUpdateMenuPosition(newSide, newBias)
+                                }
+                            } finally {
+                                isHoldMoveActive = false
+                            }
                         }
-                    )
+                    }
                 }
                 .padding(vertical = 14.dp),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                // Pill Move Grip at the top of the capsule
+            if (showMenuBarText) {
+                // Stacked Vertical Section Letters inside the Pill (when toggled back on in Settings)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .padding(vertical = 6.dp)
+                        .testTag("menu_bar_text_content")
+                ) {
+                    currentSection.verticalTitle.forEach { char ->
+                        Text(
+                            text = char.toString(),
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (currentSection == AppSection.SETTINGS) 13.sp else 15.sp,
+                            lineHeight = if (currentSection == AppSection.SETTINGS) 15.sp else 17.sp,
+                            color = obsidian.inkPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                // Tab Icon representing the current section inside the Pill (default)
                 Box(
                     modifier = Modifier
-                        .size(width = 30.dp, height = 18.dp)
-                        .clip(pillShape)
+                        .padding(vertical = 8.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
                         .background(obsidian.accentSoftBg)
-                        .clickable { onToggleDockSide() }
-                        .pointerInput(menuPosition, containerWidthPx, containerHeightPx) {
-                            detectDragGestures(
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    moveDragOffsetX += dragAmount.x
-                                    val heightSpan = (containerHeightPx * 0.38f).coerceAtLeast(200f)
-                                    val newBias = (menuPosition.verticalBias + (dragAmount.y / heightSpan))
-                                        .coerceIn(-0.82f, 0.82f)
-
-                                    val flipThreshold = (containerWidthPx * 0.25f).coerceAtLeast(100f)
-                                    val newSide = when {
-                                        menuPosition.dockSide == MenuDockSide.RIGHT && moveDragOffsetX < -flipThreshold -> {
-                                            moveDragOffsetX = 0f
-                                            MenuDockSide.LEFT
-                                        }
-                                        menuPosition.dockSide == MenuDockSide.LEFT && moveDragOffsetX > flipThreshold -> {
-                                            moveDragOffsetX = 0f
-                                            MenuDockSide.RIGHT
-                                        }
-                                        else -> menuPosition.dockSide
-                                    }
-                                    onUpdateMenuPosition(newSide, newBias)
-                                },
-                                onDragEnd = { moveDragOffsetX = 0f },
-                                onDragCancel = { moveDragOffsetX = 0f }
-                            )
-                        }
-                        .testTag("menu_move_drag_handle"),
+                        .testTag("menu_bar_icon_content"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DragHandle,
-                        contentDescription = "Drag to move menu bar or tap to switch side",
-                        tint = obsidian.accentColor,
-                        modifier = Modifier.size(14.dp)
+                        imageVector = currentSection.tabIcon(),
+                        contentDescription = currentSection.displayTitle,
+                        tint = obsidian.inkPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                if (showMenuBarText) {
-                    // Stacked Vertical Section Letters inside the Pill (when toggled back on in Settings)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .padding(vertical = 6.dp)
-                            .clickable { onSwipeUpNext() }
-                            .testTag("menu_bar_text_content")
-                    ) {
-                        currentSection.verticalTitle.forEach { char ->
-                            Text(
-                                text = char.toString(),
-                                fontFamily = SpaceGroteskFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = if (currentSection == AppSection.SETTINGS) 13.sp else 15.sp,
-                                lineHeight = if (currentSection == AppSection.SETTINGS) 15.sp else 17.sp,
-                                color = obsidian.inkPrimary,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                } else {
-                    // Tab Icon representing the current section inside the Pill (default)
-                    Box(
-                        modifier = Modifier
-                            .padding(vertical = 12.dp)
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(obsidian.accentSoftBg)
-                            .clickable { onSwipeUpNext() }
-                            .testTag("menu_bar_icon_content"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = currentSection.tabIcon(),
-                            contentDescription = currentSection.displayTitle,
-                            tint = obsidian.inkPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                 }
             }
         }

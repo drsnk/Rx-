@@ -1,0 +1,93 @@
+name: Android App APK Compiler
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*.*.*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: "Android Build Variant to Compile (debug or release)"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  compile-android-apk:
+    name: Compile MedGlass Rx Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 36 & Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" || sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Ensure .env file exists from .env.example
+        run: |
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+
+      - name: Ensure debug.keystore exists for APK signing
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Compile Debug APK
+        if: ${{ github.event.inputs.build_variant != 'release' }}
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Compile Release APK (Fallback to Debug Signing if Upload Keystore Not Provided)
+        if: ${{ github.event.inputs.build_variant == 'release' }}
+        run: |
+          if [ ! -f my-upload-key.jks ]; then
+            cp debug.keystore my-upload-key.jks
+            export KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks"
+            export STORE_PASSWORD="android"
+            export KEY_PASSWORD="android"
+          fi
+          gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Compiled MedGlass Rx APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MedGlass-Rx-Android-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30

@@ -131,3 +131,28 @@ data class ClinicProfile(
     val address: String = "742 Evergreen Clinical Plaza, Suite 400",
     val contact: String = "+1 (555) 234-8900 • rx@obsidianclinic.org"
 )
+
+data class GitHubWorkflowRunSummary(
+    val id: Long,
+    val name: String,
+    val status: String,
+    val conclusion: String,
+    val headBranch: String,
+    val headShaShort: String,
+    val createdAt: String,
+    val htmlUrl: String
+)
+
+data class GitHubCompilerState(
+    val repositorySlug: String = "",
+    val branchName: String = "main",
+    val workflowFileName: String = "android-build.yml",
+    val buildVariant: String = "debug",
+    val personalAccessToken: String = "",
+    val showWorkflowYamlPreview: Boolean = false,
+    val isLoading: Boolean = false,
+    val lastResultMessage: String = "Ready • .github/workflows/android-build.yml bundled in project",
+    val isError: Boolean = false,
+    val recentRuns: List<GitHubWorkflowRunSummary> = emptyList()
+)
+
